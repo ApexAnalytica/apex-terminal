@@ -1,0 +1,32 @@
+# Keeps the free-tier Supabase project from auto-pausing after 7 days of
+# low activity (Supabase warning email, 2026-12-09). Runs one read-only
+# PostgREST query every 2 days with the public anon key, so RLS still applies.
+name: supabase-keepalive
+
+on:
+  schedule:
+    - cron: "17 13 */2 * *" # every 2 days, 13:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read-only query against Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL / SUPABASE_ANON_KEY secrets are not set"; exit 1
+          fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 10 \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/profiles?select=id&limit=1")
+          echo "Supabase responded HTTP $code"
+          # A paused project answers 5xx; fail so the run shows red and GitHub emails.
+          [ "$code" = "200" ] || { echo "::error::Supabase keep-alive got HTTP $code (project may be paused)"; exit 1; }
